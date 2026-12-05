@@ -81,28 +81,35 @@ export async function startInternalBriefUploadAction(input: { taskId: string; na
     });
     if (error || !uploadId) throw new Error(error?.message || 'No se pudo reservar el cupo de carga.');
     const sessionUri = await createDriveResumableSession({ folderId: folders.brief.id, uploadId, name: input.name, mimeType: input.mimeType, size: input.size });
-    const { error: updateError } = await admin.from('pendiente_drive_uploads').update({ session_uri: sessionUri, status: 'UPLOADING' }).eq('id', uploadId);
-    if (updateError) throw new Error('No se pudo guardar la sesión de carga.');
+    const { data: activated, error: updateError } = await admin.rpc('activate_pendiente_brief_upload', {
+      p_upload_id: uploadId, p_pendiente_id: input.taskId, p_actor_id: edit.context.user.id, p_session_uri: sessionUri,
+    });
+    if (updateError || !activated?.includes(uploadId)) throw new Error(updateError?.message || 'La reserva cambió antes de guardar la sesión de carga.');
     return { success: true as const, uploadId, sessionUri };
   } catch (cause) { return { success: false as const, error: cause instanceof Error ? cause.message : 'No se pudo iniciar la carga.' }; }
 }
 
 export async function finishInternalBriefUploadAction(uploadId: string) {
   if (!UUID.test(uploadId)) return { success: false as const, error: 'Carga inválida.' };
+  const edit = await authorizeAction('internal.store-tasks.update');
+  if (edit.error || !edit.context) return { success: false as const, error: edit.error || 'No tienes permiso para confirmar el brief.' };
   const admin = getSupabaseAdmin();
-  const { data: upload, error } = await admin.from('pendiente_drive_uploads').select('*').eq('id', uploadId).maybeSingle();
+  const { data: upload, error } = await admin.from('pendiente_drive_uploads').select('*').eq('id', uploadId).eq('actor_id', edit.context.user.id).eq('carpeta', 'BRIEF').maybeSingle();
   if (error || !upload) return { success: false as const, error: error?.message || 'No se encontró la carga.' };
-  if (upload.carpeta !== 'BRIEF') return { success: false as const, error: 'La carga no pertenece al brief.' };
   const result = await getTask(upload.pendiente_id);
-  if ('error' in result || result.access.context?.user.id !== upload.actor_id) return { success: false as const, error: 'No tienes autorización para confirmar esta carga.' };
+  if ('error' in result || result.access.context?.user.id !== upload.actor_id || upload.actor_id !== edit.context.user.id) return { success: false as const, error: 'No tienes autorización para confirmar esta carga.' };
   try {
     const folders = await ensureTaskFolders(result.task);
     const file = await findDriveUploadedFile(folders.brief.id, uploadId);
-    if (!file || file.size !== Number(upload.file_size) || file.mimeType !== upload.mime_type) return { success: false as const, error: 'Drive todavía no confirma el archivo esperado.' };
+    if (!file || file.name !== upload.file_name || file.size !== Number(upload.file_size) || file.mimeType !== upload.mime_type || !Number.isFinite(Date.parse(file.createdTime))) return { success: false as const, error: 'Drive todavía no confirma el archivo esperado.' };
     const count = await countDriveFolderFiles(folders.brief.id);
     const sync = await admin.rpc('sync_pendiente_drive_brief', { p_pendiente_id: upload.pendiente_id, p_brief_folder_id: folders.brief.id, p_deliverables_folder_id: folders.deliverables.id, p_file_count: Math.min(count, 10) });
     if (sync.error) throw new Error(sync.error.message);
-    await admin.from('pendiente_drive_uploads').update({ status: 'COMPLETE', drive_file_id: file.id, completed_at: new Date().toISOString(), session_uri: null }).eq('id', uploadId);
+    const { data: finalized, error: finalizeError } = await admin.rpc('finalize_pendiente_brief_upload', {
+      p_upload_id: uploadId, p_pendiente_id: upload.pendiente_id, p_actor_id: edit.context.user.id,
+      p_drive_file_id: file.id, p_drive_created_at: file.createdTime,
+    });
+    if (finalizeError || !finalized?.includes(uploadId)) throw new Error(finalizeError?.message || 'La reserva cambió antes de confirmar el brief.');
     revalidatePath(path);
     return { success: true as const };
   } catch (cause) { return { success: false as const, error: cause instanceof Error ? cause.message : 'No se pudo confirmar el archivo.' }; }

@@ -3,6 +3,10 @@ import { google } from 'googleapis';
 
 const SCOPES = ['https://www.googleapis.com/auth/drive'];
 
+export class DriveSessionCreationError extends Error {
+  constructor(message: string, readonly definitelyNotCreated: boolean) { super(message); this.name = 'DriveSessionCreationError'; }
+}
+
 export type DriveAuthMode = 'oauth' | 'service_account';
 
 /** Indica qué credenciales usará getDriveClient según las variables de entorno. */
@@ -215,19 +219,21 @@ export async function countDriveFolderFiles(folderId: string): Promise<number> {
 }
 
 export async function createDriveResumableSession(input: { folderId: string; uploadId: string; name: string; mimeType: string; size: number }) {
-  if (getDriveAuthMode() !== 'oauth') throw new Error('La carga directa a Drive requiere las credenciales OAuth configuradas.');
+  if (getDriveAuthMode() !== 'oauth') throw new DriveSessionCreationError('La carga directa a Drive requiere las credenciales OAuth configuradas.', true);
   const oauth = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET);
   oauth.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN });
-  const { token } = await oauth.getAccessToken();
-  if (!token) throw new Error('No se pudo autorizar la carga en Google Drive.');
+  let token: string | null | undefined;
+  try { ({ token } = await oauth.getAccessToken()); }
+  catch { throw new DriveSessionCreationError('No se pudo obtener autorización antes de iniciar la sesión de Drive.', true); }
+  if (!token) throw new DriveSessionCreationError('No se pudo autorizar la carga en Google Drive.', true);
   const response = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,createdTime,webViewLink,thumbnailLink', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': input.mimeType, 'X-Upload-Content-Length': String(input.size) },
     body: JSON.stringify({ name: input.name, mimeType: input.mimeType, parents: [input.folderId], appProperties: { kromiUploadId: input.uploadId } }),
   });
-  if (!response.ok) throw new Error(`Drive no pudo iniciar la carga (${response.status}).`);
+  if (!response.ok) throw new DriveSessionCreationError(`Drive no pudo iniciar la carga (${response.status}).`, response.status >= 400 && response.status < 500 && response.status !== 408);
   const sessionUri = response.headers.get('location');
-  if (!sessionUri || !sessionUri.startsWith('https://www.googleapis.com/upload/drive/')) throw new Error('Drive no devolvió una sesión de carga válida.');
+  if (!sessionUri || !sessionUri.startsWith('https://www.googleapis.com/upload/drive/')) throw new DriveSessionCreationError('Drive no devolvió una sesión de carga válida.', false);
   return sessionUri;
 }
 

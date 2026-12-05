@@ -6,6 +6,7 @@ import { adaptEventDetail, adaptInternalDetail, adaptPublicationDetail } from '@
 import { RequestDetailView } from './view';
 import { GeneralRequestDetailView } from './general-view';
 import { getSupabaseAdmin } from '@/lib/supabaseClient';
+import { internalDesignSource } from '@/modules/internal/server';
 
 export const revalidate = 0;
 
@@ -84,15 +85,23 @@ export default async function DesignRequestPage({ params }: { params: Promise<{ 
       canStart: perms[0].data === true, canUpload: perms[1].data === true, canDeliver: perms[2].data === true,
     });
   } else if (source === 'INTERNAL') {
-    const [{ data: rows }, { data: history }, { data: canStart }, { data: canUpload }, { data: canDeliver }] = await Promise.all([
-      supabase.rpc('get_design_internal_request', { p_pendiente_id: id }),
-      supabase.rpc('get_design_internal_timeline', { p_id: id }),
-      supabase.rpc('has_permission', { required_permission: 'design.internal.start' }),
-      supabase.rpc('has_permission', { required_permission: 'design.internal.upload' }),
-      supabase.rpc('has_permission', { required_permission: 'design.internal.deliver' }),
-    ]);
-    const row = rows?.[0]; if (!row) notFound();
-    detail = adaptInternalDetail(row as unknown as Parameters<typeof adaptInternalDetail>[0], { canStart: canStart === true, canUpload: canUpload === true, canDeliver: canDeliver === true, history: timelineEntries(history ?? []) });
+    const model = await internalDesignSource.getDetail(id, { id: user.id });
+    if (!model.ok) notFound();
+    const caps = await internalDesignSource.capabilities?.(model.value, { id: user.id });
+    if (!caps?.ok) notFound();
+    const request = model.value;
+    const sourceData = request.sourceData;
+    detail = adaptInternalDetail({
+      id: request.sourceRecordId, titulo: request.title, tipo: sourceData.taskType, sede_nombre: sourceData.storeName,
+      cantidad: sourceData.quantity, fecha_requerida: sourceData.neededBy, diseno_estatus: request.sourceStatus,
+      diseno_solicitado_en: request.requestedAt, instrucciones_diseno: request.instructions,
+      fecha_entrega_diseno: request.targetDate, disenador_id: request.designer?.id ?? null,
+      disenador_nombre: request.designer?.name ?? null, diseno_iniciado_en: request.startedAt,
+      diseno_entregado_en: request.deliveredAt, creado_en: request.createdAt,
+    }, {
+      canStart: caps.value.start || caps.value.reopen, canUpload: caps.value.uploads.DELIVERABLE?.reserve === true,
+      canDeliver: caps.value.deliver, history: timelineEntries(request.history.map((entry) => ({ at: entry.at, label: entry.label, note: entry.note ?? null, actor_name: entry.actorName ?? null }))),
+    });
   } else {
     const [{ data: rows }, { data: history }, { data: canStart }, { data: canUpload }, { data: canDeliver }] = await Promise.all([
       supabase.rpc('get_design_event_request', { p_evento_id: id }),
