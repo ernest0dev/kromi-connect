@@ -50,6 +50,7 @@ export type DesignRequestSourceData = {
     categories: readonly string[];
     scopes: readonly string[];
     requesterRole: string | null;
+    additionalSpecifications: string | null;
   };
 };
 
