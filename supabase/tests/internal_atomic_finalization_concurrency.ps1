@@ -5,6 +5,7 @@ if (-not $databaseContainer) { throw 'El contenedor Postgres local de Supabase n
 
 $taskId = 'f5230000-0000-4000-8000-000000000001'
 $uploadId = 'f5230000-0000-4000-8000-000000000002'
+$upload2Id = 'f5230000-0000-4000-8000-000000000005'
 $actorId = 'f5230000-0000-4000-8000-000000000003'
 $storeId = 'f5230000-0000-4000-8000-000000000004'
 $permissionsAdded = @()
@@ -20,7 +21,7 @@ function Invoke-LocalSql([string]$Sql) {
 function Start-CompetingSql([string]$Sql, [string]$ApplicationName) {
   $job = Start-Job -ScriptBlock {
     param($ContainerName, $Query, $AppName)
-    $output = docker exec $ContainerName psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -A -t -c "set statement_timeout='15s'; set application_name='$AppName'; $Query"
+    $output = docker exec $ContainerName psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -A -t -c "set statement_timeout='60s'; set application_name='$AppName'; $Query"
     if ($LASTEXITCODE -ne 0) { throw "Falló SQL concurrente: $Query -- $output" }
     $output
   } -ArgumentList $databaseContainer, $Sql, $ApplicationName
@@ -41,7 +42,7 @@ function Start-CompetingSql([string]$Sql, [string]$ApplicationName) {
 function Start-BlockedSql([string]$Sql, [string]$ApplicationName) {
   $job = Start-Job -ScriptBlock {
     param($ContainerName, $Query, $AppName)
-    $output = docker exec $ContainerName psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -A -t -c "set statement_timeout='15s'; set application_name='$AppName'; $Query"
+    $output = docker exec $ContainerName psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -A -t -c "set statement_timeout='60s'; set application_name='$AppName'; $Query"
     if ($LASTEXITCODE -ne 0) { throw "Falló SQL bloqueado: $Query -- $output" }
     $output
   } -ArgumentList $databaseContainer, $Sql, $ApplicationName
@@ -58,7 +59,7 @@ function Start-BlockedSql([string]$Sql, [string]$ApplicationName) {
 
 function Finish-CompetingSql($Job) {
   try {
-    Wait-Job -Job $Job -Timeout 15 | Out-Null
+    Wait-Job -Job $Job -Timeout 60 | Out-Null
     if ($Job.State -ne 'Completed') { throw "La sesión concurrente $($Job.Id) no terminó dentro del timeout." }
     $output = Receive-Job -Job $Job -Wait
     return ($output -join "`n").Trim()
@@ -83,15 +84,17 @@ function Reset-Fixture([string]$UploadStatus = 'UPLOADING') {
 update public.pendientes_tienda set estatus='EN_PROCESO', archivado_en=null,
   diseno_estatus='EN_DISENO', diseno_iniciado_en=clock_timestamp()-interval '1 hour', diseno_entregado_en=null
 where id='$taskId';
-update public.pendiente_drive_uploads set status='$UploadStatus', session_uri='https://www.googleapis.com/upload/drive/f523-session',
+update public.pendiente_drive_uploads set status='$UploadStatus',
+  session_uri=case when '$UploadStatus'='COMPLETE' then null else 'https://www.googleapis.com/upload/drive/f523-session' end,
   drive_file_id=case when '$UploadStatus'='COMPLETE' then 'drive-ready' else null end,
   completed_at=case when '$UploadStatus'='COMPLETE' then clock_timestamp()-interval '30 minutes' else null end,
   expires_at=clock_timestamp()+interval '1 day'
 where id='$uploadId';
+update public.pendiente_drive_uploads set status='UPLOADING',session_uri='https://www.googleapis.com/upload/drive/f523-session-2',drive_file_id=null,completed_at=null,expires_at=clock_timestamp()+interval '1 day' where id='$upload2Id';
 "@ | Out-Null
 }
 
-$collision = Invoke-LocalSql "select (select count(*) from auth.users where id='$actorId') + (select count(*) from public.profiles where user_id='$actorId') + (select count(*) from public.inventario_sedes where id='$storeId') + (select count(*) from public.pendientes_tienda where id='$taskId') + (select count(*) from public.pendiente_drive_uploads where id='$uploadId')"
+$collision = Invoke-LocalSql "select (select count(*) from auth.users where id='$actorId') + (select count(*) from public.profiles where user_id='$actorId') + (select count(*) from public.inventario_sedes where id='$storeId') + (select count(*) from public.pendientes_tienda where id='$taskId') + (select count(*) from public.pendiente_drive_uploads where id in ('$uploadId','$upload2Id'))"
 if ($collision -ne '0') { throw 'Los UUID de fixture F5.2.3 ya existen en la base local; se detiene sin alterar esos datos.' }
 
 try {
@@ -122,11 +125,14 @@ on conflict (id) do update set estatus='EN_PROCESO',archivado_en=null,diseno_est
 insert into public.pendiente_drive_uploads (id,pendiente_id,actor_id,carpeta,file_name,mime_type,file_size,session_uri,status,expires_at)
 values ('$uploadId','$taskId','$actorId','ENTREGABLES','fixture.pdf','application/pdf',12,'https://www.googleapis.com/upload/drive/f523-session','UPLOADING',clock_timestamp()+interval '1 day')
 on conflict (id) do update set status='UPLOADING',session_uri='https://www.googleapis.com/upload/drive/f523-session',drive_file_id=null,completed_at=null,expires_at=clock_timestamp()+interval '1 day';
+insert into public.pendiente_drive_uploads (id,pendiente_id,actor_id,carpeta,file_name,mime_type,file_size,session_uri,status,expires_at)
+values ('$upload2Id','$taskId','$actorId','ENTREGABLES','fixture-2.pdf','application/pdf',13,'https://www.googleapis.com/upload/drive/f523-session-2','UPLOADING',clock_timestamp()+interval '1 day')
+on conflict (id) do update set status='UPLOADING',session_uri='https://www.googleapis.com/upload/drive/f523-session-2',drive_file_id=null,completed_at=null,expires_at=clock_timestamp()+interval '1 day';
 "@ | Out-Null
 
   # Cancellation serializes first; finalize waits, then sees CANCEL_PENDING.
   Reset-Fixture
-  $canceller = Start-CompetingSql "begin; select id from public.pendientes_tienda where id='$taskId' for update; select * from public.begin_pendiente_deliverable_upload_cancellation('$uploadId','$taskId','$actorId',null); select pg_sleep(2); commit;" 'f523-cancel-first'
+  $canceller = Start-CompetingSql "begin; select id from public.pendientes_tienda where id='$taskId' for update; select * from public.begin_pendiente_deliverable_upload_cancellation('$uploadId','$taskId','$actorId',null); select pg_sleep(12); commit;" 'f523-cancel-first'
   $finalizer = Start-BlockedSql "select count(*) from public.finalize_pendiente_deliverable_upload('$uploadId','$taskId','$actorId','drive-cancel-race',clock_timestamp())" 'f523-finalize-waits-cancel'
   Finish-CompetingSql $canceller | Out-Null
   $finalized = Finish-CompetingSql $finalizer
@@ -134,7 +140,7 @@ on conflict (id) do update set status='UPLOADING',session_uri='https://www.googl
 
   # Finalization serializes first; cancellation waits and cannot undo COMPLETE.
   Reset-Fixture
-  $finalizer = Start-CompetingSql "begin; select id from public.pendientes_tienda where id='$taskId' for update; select * from public.finalize_pendiente_deliverable_upload('$uploadId','$taskId','$actorId','drive-final-first',clock_timestamp()); select pg_sleep(2); commit;" 'f523-finalize-first'
+  $finalizer = Start-CompetingSql "begin; select id from public.pendientes_tienda where id='$taskId' for update; select * from public.finalize_pendiente_deliverable_upload('$uploadId','$taskId','$actorId','drive-final-first',clock_timestamp()); select pg_sleep(20); commit;" 'f523-finalize-first'
   $cancellation = Start-BlockedSql "select count(*) from public.begin_pendiente_deliverable_upload_cancellation('$uploadId','$taskId','$actorId',null)" 'f523-cancel-waits-finalize'
   Finish-CompetingSql $finalizer | Out-Null
   $cancelResult = Finish-CompetingSql $cancellation
@@ -143,18 +149,21 @@ on conflict (id) do update set status='UPLOADING',session_uri='https://www.googl
 
   # Delivery serializes first; a later finalizer cannot complete after delivery.
   Reset-Fixture 'COMPLETE'
-  $delivery = Start-CompetingSql "begin; set local request.jwt.claim.sub='$actorId'; select public.design_deliver_internal_request('$taskId'); select pg_sleep(2); commit;" 'f523-delivery-first'
+  $delivery = Start-CompetingSql "begin; set local request.jwt.claim.sub='$actorId'; select public.design_deliver_internal_request('$taskId'); select pg_sleep(20); commit;" 'f523-delivery-first'
   $finalizer = Start-BlockedSql "select count(*) from public.finalize_pendiente_deliverable_upload('$uploadId','$taskId','$actorId','drive-after-delivery',clock_timestamp())" 'f523-finalize-waits-delivery'
   Finish-CompetingSql $delivery | Out-Null
   $finalized = Finish-CompetingSql $finalizer
   if ($finalized -ne '0') { throw "La finalización posterior a la entrega produjo $finalized filas." }
+  $deliveryUploads = Invoke-LocalSql "select status||':'||coalesce(session_uri,'') from public.pendiente_drive_uploads where id='$upload2Id'"
+  if ($deliveryUploads -ne 'CANCEL_PENDING:https://www.googleapis.com/upload/drive/f523-session-2') { throw "La entrega no dejó la segunda sesión pendiente de revocación: $deliveryUploads" }
+  if ((Invoke-LocalSql "select status from public.pendiente_drive_uploads where id='$uploadId'") -ne 'COMPLETE') { throw 'La entrega alteró el entregable COMPLETE.' }
 
   # Finalization commits first; delivery then observes COMPLETE from this cycle.
   Reset-Fixture
-  $finalizer = Start-CompetingSql "begin; select id from public.pendientes_tienda where id='$taskId' for update; select * from public.finalize_pendiente_deliverable_upload('$uploadId','$taskId','$actorId','drive-before-delivery',clock_timestamp()); select pg_sleep(2); commit;" 'f523-finalize-before-delivery'
+  $finalizer = Start-CompetingSql "begin; select id from public.pendientes_tienda where id='$taskId' for update; select * from public.finalize_pendiente_deliverable_upload('$uploadId','$taskId','$actorId','drive-before-delivery',clock_timestamp()); select pg_sleep(20); commit;" 'f523-finalize-before-delivery'
   $delivery = Start-Job -ScriptBlock {
     param($ContainerName, $Query)
-    $output = docker exec $ContainerName psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -A -t -c "set statement_timeout='15s'; set application_name='f523-delivery-waits'; set request.jwt.claim.sub='$using:actorId'; $Query"
+    $output = docker exec $ContainerName psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -A -t -c "set statement_timeout='60s'; set application_name='f523-delivery-waits'; set request.jwt.claim.sub='$using:actorId'; $Query"
     if ($LASTEXITCODE -ne 0) { throw "Falló entrega concurrente: $output" }
     $output
   } -ArgumentList $databaseContainer, "select public.design_deliver_internal_request('$taskId')"
@@ -214,7 +223,7 @@ on conflict (id) do update set status='UPLOADING',session_uri='https://www.googl
 finally {
   Stop-ActiveJobs
   try {
-    Invoke-LocalSql "delete from public.pendiente_drive_uploads where id='$uploadId'; delete from public.pendientes_tienda where id='$taskId'; delete from public.inventario_sedes where id='$storeId';" | Out-Null
+    Invoke-LocalSql "delete from public.pendiente_drive_uploads where id in ('$uploadId','$upload2Id'); delete from public.pendientes_tienda where id='$taskId'; delete from public.inventario_sedes where id='$storeId';" | Out-Null
   }
   finally {
     foreach ($permission in $grantsAdded) { Invoke-LocalSql "delete from public.role_permissions where role_code='design' and permission_code='$permission'" | Out-Null }

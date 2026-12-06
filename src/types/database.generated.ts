@@ -1006,6 +1006,12 @@ isOneToOne: false
             "activate_pendiente_brief_upload":
 { Args: { "p_actor_id": string,"p_pendiente_id": string,"p_session_uri": string,"p_upload_id": string }; Returns: string[]
                            },
+            "begin_pendiente_brief_upload_cancellation":
+{ Args: { "p_actor_id": string,"p_pendiente_id": string,"p_session_uri": string,"p_upload_id": string }; Returns: { "id": string,"session_uri": string,"status": string }[]
+                           },
+            "complete_pendiente_brief_upload_cancellation":
+{ Args: { "p_actor_id": string,"p_pendiente_id": string,"p_upload_id": string }; Returns: string[]
+                           },
 "activate_pendiente_deliverable_upload":
 { Args: { "p_actor_id": string,"p_pendiente_id": string,"p_session_uri": string,"p_upload_id": string }; Returns: {
               "expires_at": string,"id": string,"status": string

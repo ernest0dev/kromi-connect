@@ -126,6 +126,9 @@ set local request.jwt.claim.sub = 'f5240000-0000-4000-8000-000000000001';
 select throws_ok($$select public.design_deliver_internal_request('f5240000-0000-4000-8000-000000000102')$$, 22023);
 select lives_ok($$select public.design_deliver_internal_request('f5240000-0000-4000-8000-000000000101')$$, 'delivery accepts a completed current-cycle upload');
 select ok((select diseno_estatus = 'ENTREGADO' from public.pendientes_tienda where id = 'f5240000-0000-4000-8000-000000000101') and (select count(*) = 1 from public.pendiente_tienda_historial where pendiente_id = 'f5240000-0000-4000-8000-000000000101' and tipo = 'DISENO' and nuevo->>'estatus' = 'ENTREGADO'), 'delivery preserves the Design history transition');
+select ok((select status = 'CANCEL_PENDING' and session_uri = 'https://www.googleapis.com/upload/drive/f524-activated' from public.pendiente_drive_uploads where id = 'f5240000-0000-4000-8000-000000000209'), 'delivery marks outstanding upload pending and preserves its session URI');
+select ok((select status = 'COMPLETE' and session_uri is null from public.pendiente_drive_uploads where id = 'f5240000-0000-4000-8000-000000000201'), 'delivery leaves the valid completed upload unchanged');
+select is((select status from public.pendiente_drive_uploads where id = 'f5240000-0000-4000-8000-000000000204'), 'CANCELLED', 'delivery leaves already cancelled uploads unchanged');
 
 select ok(
   not has_function_privilege('public', 'public.finalize_pendiente_deliverable_upload(uuid,uuid,uuid,text,timestamp with time zone)', 'EXECUTE')
