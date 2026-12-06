@@ -39,6 +39,7 @@ const generalRequest = {
     categories: ['Temporada'],
     scopes: ['Online'],
     requesterRole: 'social-media',
+    additionalSpecifications: 'Formato vertical.',
   },
 } satisfies DesignRequestModel<'GENERAL'>;
 
