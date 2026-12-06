@@ -1,27 +1,9 @@
-
+﻿
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]
 
 export type Database = {
   
-  "graphql_public": {
-          Tables: {
-            [_ in never]: never
-          }
-          Views: {
-            [_ in never]: never
-          }
-          Functions: {
-            "graphql":
-{ Args: { "extensions"?: Json,"operationName"?: string,"query"?: string,"variables"?: Json }; Returns: Json
-                           }
-          }
-          Enums: {
-            [_ in never]: never
-          }
-          CompositeTypes: {
-            [_ in never]: never
-          }
-        },"public": {
+  "public": {
           Tables: {
             "app_permissions": {
                   Row: {
@@ -575,14 +557,14 @@ isOneToOne: false
                   ]
                 },"pendiente_drive_uploads": {
                   Row: {
-                    "actor_id": string,"carpeta": string,"completed_at": string | null,"created_at": string,"drive_file_id": string | null,"expires_at": string,"file_name": string,"file_size": number,"id": string,"mime_type": string,"pendiente_id": string,"session_uri": string | null,"status": string
+                    "actor_id": string,"cancellation_resolution": string | null,"carpeta": string,"completed_at": string | null,"created_at": string,"drive_file_id": string | null,"expires_at": string,"file_name": string,"file_size": number,"id": string,"mime_type": string,"pendiente_id": string,"session_uri": string | null,"status": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "actor_id": string,"carpeta": string,"completed_at"?: string | null,"created_at"?: string,"drive_file_id"?: string | null,"expires_at"?: string,"file_name": string,"file_size": number,"id"?: string,"mime_type": string,"pendiente_id": string,"session_uri"?: string | null,"status"?: string
+                    "actor_id": string,"cancellation_resolution"?: string | null,"carpeta": string,"completed_at"?: string | null,"created_at"?: string,"drive_file_id"?: string | null,"expires_at"?: string,"file_name": string,"file_size": number,"id"?: string,"mime_type": string,"pendiente_id": string,"session_uri"?: string | null,"status"?: string
                   }
                   Update: {
-                    "actor_id"?: string,"carpeta"?: string,"completed_at"?: string | null,"created_at"?: string,"drive_file_id"?: string | null,"expires_at"?: string,"file_name"?: string,"file_size"?: number,"id"?: string,"mime_type"?: string,"pendiente_id"?: string,"session_uri"?: string | null,"status"?: string
+                    "actor_id"?: string,"cancellation_resolution"?: string | null,"carpeta"?: string,"completed_at"?: string | null,"created_at"?: string,"drive_file_id"?: string | null,"expires_at"?: string,"file_name"?: string,"file_size"?: number,"id"?: string,"mime_type"?: string,"pendiente_id"?: string,"session_uri"?: string | null,"status"?: string
                   }
                   Relationships: [
                     {
@@ -1021,7 +1003,21 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "add_solicitud_diseno_entregable":
+            "activate_pendiente_brief_upload":
+{ Args: { "p_actor_id": string,"p_pendiente_id": string,"p_session_uri": string,"p_upload_id": string }; Returns: string[]
+                           },
+            "begin_pendiente_brief_upload_cancellation":
+{ Args: { "p_actor_id": string,"p_pendiente_id": string,"p_session_uri": string,"p_upload_id": string }; Returns: { "id": string,"session_uri": string,"status": string }[]
+                           },
+            "complete_pendiente_brief_upload_cancellation":
+{ Args: { "p_actor_id": string,"p_pendiente_id": string,"p_upload_id": string }; Returns: string[]
+                           },
+"activate_pendiente_deliverable_upload":
+{ Args: { "p_actor_id": string,"p_pendiente_id": string,"p_session_uri": string,"p_upload_id": string }; Returns: {
+              "expires_at": string,"id": string,"status": string
+            }[]
+                           },
+"add_solicitud_diseno_entregable":
 { Args: { "p_data": Json,"p_solicitud_id": string }; Returns: string
                            },
 "archive_event":
@@ -1069,6 +1065,11 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
+"begin_pendiente_deliverable_upload_cancellation":
+{ Args: { "p_actor_id": string,"p_pendiente_id": string,"p_session_uri"?: string,"p_upload_id": string }; Returns: {
+              "id": string,"session_uri": string,"status": string
+            }[]
+                           },
 "can_manage_access":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
@@ -1081,6 +1082,9 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: {
               "drive_folder_id": string,"drive_folder_url": string,"id": string
             }[]
+                           },
+"complete_pendiente_deliverable_upload_cancellation":
+{ Args: { "p_actor_id": string,"p_pendiente_id": string,"p_upload_id": string }; Returns: string[]
                            },
 "create_event":
 { Args: { "p_confirmar_cruce"?: boolean,"p_datos": Json }; Returns: string
@@ -1188,6 +1192,12 @@ isOneToOne: false
                            },
 "finalize_evento_deliverable_upload":
 { Args: { "p_actor_id": string,"p_drive_file_id": string,"p_evento_id": string,"p_upload_id": string }; Returns: string[]
+                           },
+"finalize_pendiente_brief_upload":
+{ Args: { "p_actor_id": string,"p_drive_created_at": string,"p_drive_file_id": string,"p_pendiente_id": string,"p_upload_id": string }; Returns: string[]
+                           },
+"finalize_pendiente_deliverable_upload":
+{ Args: { "p_actor_id": string,"p_drive_created_at": string,"p_drive_file_id": string,"p_pendiente_id": string,"p_upload_id": string }; Returns: string[]
                            },
 "finalize_publication_deliverable_upload":
 { Args: { "p_actor_id": string,"p_drive_file_id": string,"p_publication_id": string,"p_upload_id": string }; Returns: string[]
@@ -1601,6 +1611,9 @@ isOneToOne: false
 "reserve_publication_deliverable_upload":
 { Args: { "p_actor_id": string,"p_drive_file_count": number,"p_file_name": string,"p_file_size": number,"p_mime_type": string,"p_publication_id": string }; Returns: string
                            },
+"resolve_pendiente_deliverable_session_not_created":
+{ Args: { "p_actor_id": string,"p_pendiente_id": string,"p_upload_id": string }; Returns: string[]
+                           },
 "restore_archived_publication":
 { Args: { "p_publicacion_id": string }; Returns: boolean
                            },
@@ -2007,11 +2020,7 @@ export type CompositeTypes<
   : never
 
 export const Constants = {
-  "graphql_public": {
-          Enums: {
-            
-          }
-        },"public": {
+  "public": {
           Enums: {
             "canal_enum": ["INSTAGRAM", "TIKTOK", "YOUTUBE_SHORTS", "FACEBOOK", "YOUTUBE"],"departamento_enum": ["COMPRAS", "SELECCION", "PROVEEDOR", "GERENCIA", "EVENTOS"],"estatus_enum": ["PENDIENTE_BRIEF", "EN_RODAJE", "EN_DISENO", "EN_REVISION_CM", "RECHAZADO_DISENO", "PENDIENTE_APROBACION_GERENCIA", "APROBADO", "PROGRAMADO", "PUBLICADO", "SOLICITADO", "EN_CORRECCION", "CANCELADO", "INCOMPLETO"],"formato_enum": ["CARRUSEL", "POST", "REEL", "STORY"],"sede_enum": ["PREBO", "MANONGO"],"tipo_campana_enum": ["TEMPORADA", "EVENTO", "EFEMERIDE", "LANZAMIENTO", "OFERTA_PUNTUAL"]
           }

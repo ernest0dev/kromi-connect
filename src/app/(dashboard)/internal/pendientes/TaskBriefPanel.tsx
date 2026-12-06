@@ -1,16 +1,20 @@
 'use client';
 
 import { useState } from 'react';
-import { finishInternalBriefUploadAction, listInternalBriefFilesAction, requestInternalDesignAction, retractInternalDesignAction, startInternalBriefUploadAction } from '@/app/actions/internal/drive';
+import { finishInternalBriefUploadAction, listInternalBriefFilesAction, requestInternalDesignAction, retractInternalDesignAction, retryInternalBriefUploadCancellationAction, startInternalBriefUploadAction } from '@/app/actions/internal/drive';
 import type { StoreTaskRow } from '@/lib/internalTasks';
 import { uploadFile } from '../../../../lib/drive-resumable-upload';
 
 type FileRow = { id: string; name: string; mimeType: string; size: number; webViewLink: string | null };
+type CleanupRow = { id: string; name: string };
+type RecoverySession = { uploadId: string; sessionUri: string };
 
 export function TaskBriefPanel({ task, onChange }: { task: StoreTaskRow; onChange: () => void }) {
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<FileRow[]>([]);
   const [deliverables, setDeliverables] = useState<FileRow[]>([]);
+  const [pendingCleanup, setPendingCleanup] = useState<CleanupRow[]>([]);
+  const [recoverySession, setRecoverySession] = useState<RecoverySession | null>(null);
   const [folderUrl, setFolderUrl] = useState('');
   const [deliverablesUrl, setDeliverablesUrl] = useState('');
   const [message, setMessage] = useState('');
@@ -21,6 +25,7 @@ export function TaskBriefPanel({ task, onChange }: { task: StoreTaskRow; onChang
     const result = await listInternalBriefFilesAction(task.id);
     if (result.success) {
       setFiles(result.files as FileRow[]); setDeliverables(result.deliverables as FileRow[]);
+      setPendingCleanup(result.pendingCleanup);
       setFolderUrl(result.folderUrl); setDeliverablesUrl(result.deliverablesUrl);
     }
     else setMessage(result.error ?? 'No se pudo consultar el brief.');
@@ -31,7 +36,7 @@ export function TaskBriefPanel({ task, onChange }: { task: StoreTaskRow; onChang
     if (!file) return;
     setBusy(true); setMessage('Preparando carga…');
     const start = await startInternalBriefUploadAction({ taskId: task.id, name: file.name, mimeType: file.type, size: file.size });
-    if (!start.success) { setMessage(start.error ?? 'No se pudo iniciar la carga.'); setBusy(false); return; }
+    if (!start.success) { setMessage(start.error ?? 'No se pudo iniciar la carga.'); if ('recoverySessionUri' in start) setRecoverySession({ uploadId: start.uploadId, sessionUri: start.recoverySessionUri }); if ('uploadId' in start) await load(); setBusy(false); return; }
     try {
       await uploadFile(file, start.sessionUri, file.type || 'application/octet-stream', new AbortController().signal, () => undefined);
       const done = await finishInternalBriefUploadAction(start.uploadId);
@@ -40,6 +45,14 @@ export function TaskBriefPanel({ task, onChange }: { task: StoreTaskRow; onChang
       await load();
     } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'No se pudo subir el archivo.'); }
     setBusy(false);
+  }
+
+  async function retryCleanup(id: string, sessionUri?: string) {
+    setBusy(true); setMessage('Revocando sesión de carga…');
+    const result = await retryInternalBriefUploadCancellationAction(id, sessionUri);
+    setMessage(result.success ? 'Sesión revocada y limpieza completada.' : result.error ?? 'No se pudo completar la limpieza.');
+    if (result.success && recoverySession?.uploadId === id) setRecoverySession(null);
+    await load(); setBusy(false);
   }
 
   async function requestDesign() {
@@ -71,6 +84,8 @@ export function TaskBriefPanel({ task, onChange }: { task: StoreTaskRow; onChang
       <label className="inline-flex cursor-pointer items-center rounded-lg bg-white px-3 py-2 text-sm font-semibold ring-1 ring-[#cbd3df]">Subir archivo<input className="sr-only" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,.mp4" disabled={busy} onChange={(event) => { void upload(event.target.files?.[0]); event.currentTarget.value = ''; }} /></label>
       <p className="text-xs text-[#566274]">Hasta 10 archivos, 100 MB cada uno. JPG, PNG, WebP, PDF o MP4. Disponible aunque el pendiente no requiera diseño.</p>
       {files.length > 0 && <ul className="space-y-1">{files.map((file) => <li key={file.id} className="text-sm"><a className="text-[#0066D2] underline" href={file.webViewLink ?? '#'} target="_blank" rel="noreferrer">{file.name}</a> <span className="text-xs text-[#566274]">({(file.size / 1048576).toFixed(1)} MB)</span></li>)}</ul>}
+      {pendingCleanup.length > 0 && <ul className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">{pendingCleanup.map((item) => <li key={item.id} className="flex items-center gap-2 text-xs"><span className="min-w-0 flex-1 truncate">Limpieza pendiente: {item.name}</span><button type="button" disabled={busy} onClick={() => void retryCleanup(item.id)} className="font-semibold text-amber-900 underline">Reintentar revocación</button></li>)}</ul>}
+      {recoverySession && <p className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs"><span className="min-w-0 flex-1">No se confirmó la limpieza de la sesión recién creada.</span><button type="button" disabled={busy} onClick={() => void retryCleanup(recoverySession.uploadId, recoverySession.sessionUri)} className="font-semibold text-amber-900 underline">Reintentar recuperación</button></p>}
       {task.diseno_estatus === 'ENTREGADO' && <section className="mt-4 border-t border-slate-200 pt-3"><div className="flex items-center justify-between"><h3 className="text-sm font-bold">Entregables de Design</h3>{deliverablesUrl && <a className="text-xs font-semibold text-[#0066D2] underline" href={deliverablesUrl} target="_blank" rel="noreferrer">Abrir Drive</a>}</div>{deliverables.length ? <ul className="mt-2 space-y-1">{deliverables.map((file) => <li key={file.id} className="text-sm"><a className="text-[#0066D2] underline" href={file.webViewLink ?? '#'} target="_blank" rel="noreferrer">{file.name}</a> <span className="text-xs text-[#566274]">({(file.size / 1048576).toFixed(1)} MB)</span></li>)}</ul> : <p className="mt-2 text-xs text-slate-500">No se encontraron archivos en la carpeta Entregables.</p>}</section>}
       {!busy && open && <button type="button" className="text-xs font-semibold text-[#0066D2] underline" onClick={() => void load()}>Actualizar lista</button>}
     </div>}
